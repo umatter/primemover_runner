@@ -108,4 +108,9 @@ public class HarRecordingFilter {
 	public boolean isHarRecordingEnabled() {
 		return harRecordingEnabled;
 	}
+
+	/** The {@code har.recording.enabled} switch (same value as {@link #isHarRecordingEnabled()}). */
+	public boolean isEnabled() {
+		return harRecordingEnabled;
+	}
 }

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import primemover.capture.CaptureProfile;
+import primemover.capture.CaptureSelection;
 import primemover.capture.SessionStorageDeduplicator;
 import primemover.capture.SessionStorageRef;
 import primemover.model.jobs.WaitJob;
@@ -44,12 +45,16 @@ class TaskOperatorCaptureProfileTest {
 		return out.toByteArray();
 	}
 
+	private static CaptureSelection sel(CaptureProfile profile) {
+		return CaptureSelection.resolve(null, null, profile, null);
+	}
+
 	@Test
 	@DisplayName("HAR: the job type decides under FULL; COMPACT never records")
 	void har() {
-		assertThat(TaskOperator.recordsHar(CaptureProfile.FULL, true)).isTrue();
-		assertThat(TaskOperator.recordsHar(CaptureProfile.FULL, false)).isFalse();
-		assertThat(TaskOperator.recordsHar(CaptureProfile.COMPACT, true)).isFalse();
+		assertThat(TaskOperator.recordsHar(sel(CaptureProfile.FULL), true)).isTrue();
+		assertThat(TaskOperator.recordsHar(sel(CaptureProfile.FULL), false)).isFalse();
+		assertThat(TaskOperator.recordsHar(sel(CaptureProfile.COMPACT), true)).isFalse();
 	}
 
 	@Test
@@ -57,9 +62,9 @@ class TaskOperatorCaptureProfileTest {
 	void writers() {
 		RecordedJobData data = new RecordedJobDataBuilder(job(1L)).setPageSource("<html/>").build();
 
-		assertThat(TaskOperator.keepsWriter(CaptureProfile.FULL, new PageSourceWriter(data))).isTrue();
-		assertThat(TaskOperator.keepsWriter(CaptureProfile.COMPACT, new PageSourceWriter(data))).isFalse();
-		assertThat(TaskOperator.keepsWriter(CaptureProfile.COMPACT, new JobDataWriter(data))).isTrue();
+		assertThat(TaskOperator.keepsWriter(sel(CaptureProfile.FULL), new PageSourceWriter(data))).isTrue();
+		assertThat(TaskOperator.keepsWriter(sel(CaptureProfile.COMPACT), new PageSourceWriter(data))).isFalse();
+		assertThat(TaskOperator.keepsWriter(sel(CaptureProfile.COMPACT), new JobDataWriter(data))).isTrue();
 	}
 
 	@Test
@@ -98,20 +103,20 @@ class TaskOperatorCaptureProfileTest {
 
 		IJobDataRecorder full = mock(IJobDataRecorder.class);
 		SessionStorageDeduplicator fullDedup = new SessionStorageDeduplicator();
-		TaskOperator.recordSessionStorage(full, job(1L), storage, CaptureProfile.FULL, fullDedup);
+		TaskOperator.recordSessionStorage(full, job(1L), storage, sel(CaptureProfile.FULL), fullDedup);
 		fullDedup.written(1L, true);
-		TaskOperator.recordSessionStorage(full, job(2L), storage, CaptureProfile.FULL, fullDedup);
+		TaskOperator.recordSessionStorage(full, job(2L), storage, sel(CaptureProfile.FULL), fullDedup);
 		verify(full, never()).setSessionStorageRef(any());
 
 		SessionStorageDeduplicator dedup = new SessionStorageDeduplicator();
 		IJobDataRecorder first = mock(IJobDataRecorder.class);
-		TaskOperator.recordSessionStorage(first, job(1L), storage, CaptureProfile.COMPACT, dedup);
+		TaskOperator.recordSessionStorage(first, job(1L), storage, sel(CaptureProfile.COMPACT), dedup);
 		verify(first).setSessionStorage(storage);
 		verify(first, never()).setSessionStorageRef(any());
 		dedup.written(1L, true);
 
 		IJobDataRecorder second = mock(IJobDataRecorder.class);
-		TaskOperator.recordSessionStorage(second, job(2L), storage, CaptureProfile.COMPACT, dedup);
+		TaskOperator.recordSessionStorage(second, job(2L), storage, sel(CaptureProfile.COMPACT), dedup);
 		ArgumentCaptor<SessionStorageRef> ref = ArgumentCaptor.forClass(SessionStorageRef.class);
 		verify(second).setSessionStorageRef(ref.capture());
 		assertThat(ref.getValue().getJobId()).isEqualTo(1L);
