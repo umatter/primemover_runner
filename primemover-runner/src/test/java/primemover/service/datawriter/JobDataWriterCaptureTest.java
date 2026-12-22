@@ -157,6 +157,33 @@ class JobDataWriterCaptureTest {
 	}
 
 	@Test
+	@DisplayName("unavailable is cut to what was requested: a HAR nobody asked for is not listed")
+	void unavailableIsIntersectedWithRequested() throws Exception {
+		RecordedJobData data = recording(builder(false, true), job("html", CaptureProfile.FULL));
+		data.setCaptureUnavailable(EnumSet.of(Artifact.HAR));
+		assertThat(entries(data).get(MANIFEST)).isEqualTo("{\"requested\":[\"html\"],\"unavailable\":[],"
+				+ "\"stored\":[\"html\"],\"source\":\"job\",\"profile\":\"full\"}");
+	}
+
+	@Test
+	@DisplayName("a profile-level compact selection with a pointer and a jpg writes today's entries, no manifest")
+	void compactProfileLevelIsUnchanged() throws Exception {
+		SessionStorageRef ref = new SessionStorageRef(717526L, "static-jobdata-visitjob-NULL-717526",
+				"ab".repeat(32));
+		byte[] jpg = { (byte) 0xFF, (byte) 0xD8, 1, 2, 3 };
+		CaptureSelection profileLevel = CaptureSelection.resolve(null, null, CaptureProfile.COMPACT, 717527L);
+
+		Map<String, String> with = entries(recording(
+				builder(false, false).setSessionStorageRef(ref).setScreenshot(jpg, "jpg"), profileLevel));
+		Map<String, String> today = entries(recording(
+				builder(false, false).setSessionStorageRef(ref).setScreenshot(jpg, "jpg"), null));
+
+		assertThat(with.keySet()).containsExactlyElementsOf(today.keySet());
+		assertThat(with).doesNotContainKey(MANIFEST).containsKey(REF).containsKey("page_screenshot_" + ID + ".jpg");
+		assertThat(with).isEqualTo(today);
+	}
+
+	@Test
 	@DisplayName("a session storage pointer counts as storage stored")
 	void storagePointerCountsAsStored() throws Exception {
 		SessionStorageRef ref = new SessionStorageRef(717526L, "static-jobdata-visitjob-NULL-717526",

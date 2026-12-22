@@ -32,10 +32,11 @@ import java.util.Set;
  *
  * <p>
  * <b>Never store less than was asked.</b> A value that is present but
- * unreadable behaves as if that level had set nothing: it does not fall through
- * from the job to the crawler, and it never becomes {@code all}. It gives the
- * profile-level selection and one WARN line. A {@code null} behaviour is
- * different: it is absent, and the crawler level is consulted.
+ * unreadable behaves as if no level had set anything: it does not fall through
+ * to a narrower level (a garbled job value ignores the crawler's preference), and
+ * it never becomes {@code all}. It gives the profile-level selection and one WARN
+ * line. A {@code null} behaviour is different: it is absent, and the crawler
+ * level is consulted.
  */
 public final class CaptureSelection {
 

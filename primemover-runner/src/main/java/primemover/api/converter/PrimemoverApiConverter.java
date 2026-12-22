@@ -136,6 +136,25 @@ public class PrimemoverApiConverter {
 		return map;
 	}
 
+	/**
+	 * The job's capture value, decided from its behaviour rows. The first <em>active</em> row named
+	 * {@code capture} decides (a row whose {@code active} is null still applies; an inactive row is
+	 * absent). A row that is present with a null value comes back as the empty string, an unreadable
+	 * value that the resolver treats as "nothing set anywhere", never as absent. No such row: null.
+	 */
+	static String captureBehaviour(List<primemover.api.model.Behaviour> rows) {
+		if (rows == null) {
+			return null;
+		}
+		for (primemover.api.model.Behaviour row : rows) {
+			if (!CaptureSelection.BEHAVIOUR.equals(row.getName()) || Boolean.FALSE.equals(row.getActive())) {
+				continue;
+			}
+			return row.getValue() == null ? "" : row.getValue();
+		}
+		return null;
+	}
+
 	private static <JobType extends BaseJob> void setBaseFields(JobType job, Long id, String name, String description,
 			CaptchaSolvingType captchaSolving, boolean isFailsave, boolean isResetPreviousFailureDefault,
 			Map<String, String> behaviours) {
@@ -420,6 +439,12 @@ public class PrimemoverApiConverter {
 
 		// grab behavior list
 		Map<String, String> behaviors = convertApiBehaviourList(job.getBehaviors());
+		String capture = captureBehaviour(job.getBehaviors());
+		if (capture == null) {
+			behaviors.remove(CaptureSelection.BEHAVIOUR);
+		} else {
+			behaviors.put(CaptureSelection.BEHAVIOUR, capture);
+		}
 
 		// Anti-Captcha
 		CaptchaSolvingType captchaSolving = defaultCaptchaSolving;

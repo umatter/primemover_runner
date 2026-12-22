@@ -6,6 +6,8 @@ import primemover.api.model.Configuration;
 import primemover.api.model.Preference;
 import primemover.capture.CaptureSelection.Artifact;
 import primemover.capture.CaptureSelection.Source;
+import primemover.model.Crawler;
+import primemover.model.jobs.WaitJob;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -118,6 +120,25 @@ class CaptureSelectionTest {
 		assertThat(selection.requested()).containsExactly(Artifact.HTML, Artifact.SCREENSHOT,
 				Artifact.COOKIES, Artifact.STORAGE);
 		assertThat(selection.stores(Artifact.HAR)).isFalse();
+		assertThat(selection.writesManifest()).isFalse();
+	}
+
+	@Test
+	@DisplayName("an empty job value (a behaviour row with a null value) does not fall through to the crawler")
+	void emptyJobValue() {
+		CaptureSelection selection = CaptureSelection.resolve("", capture("none"), CaptureProfile.COMPACT, 7L);
+		assertThat(selection.source()).isEqualTo(Source.PROFILE);
+		assertThat(selection.stores(Artifact.HTML)).isTrue();
+		assertThat(selection.writesManifest()).isFalse();
+	}
+
+	@Test
+	@DisplayName("a preference's name is matched trimmed and case-insensitively, as the profile lookup does")
+	void preferenceNameMatching() {
+		CaptureSelection selection = CaptureSelection.resolve(null, config(new Preference(" Capture ", "none")),
+				CaptureProfile.FULL, 7L);
+		assertThat(selection.source()).isEqualTo(Source.CRAWLER);
+		assertThat(selection.requested()).isEmpty();
 	}
 
 	@Test
@@ -128,6 +149,7 @@ class CaptureSelectionTest {
 					7L);
 			assertThat(selection.source()).as(value).isEqualTo(Source.PROFILE);
 			assertThat(selection.requested()).as(value).containsExactly(Artifact.values());
+			assertThat(selection.writesManifest()).as(value).isFalse();
 		}
 	}
 
@@ -152,7 +174,7 @@ class CaptureSelectionTest {
 	@Test
 	@DisplayName("resolve(job, crawler): a BaseJob's capture behaviour decides at JOB; a null crawler is fine")
 	void resolveFromJobAndCrawler() {
-		primemover.model.jobs.WaitJob job = new primemover.model.jobs.WaitJob();
+		WaitJob job = new WaitJob();
 		job.setCapture("html");
 
 		CaptureSelection selection = CaptureSelection.resolve(job, null, CaptureProfile.FULL);
@@ -160,5 +182,18 @@ class CaptureSelectionTest {
 		assertThat(selection.source()).isEqualTo(Source.JOB);
 		assertThat(selection.stores(Artifact.HTML)).isTrue();
 		assertThat(selection.stores(Artifact.HAR)).isFalse();
+	}
+
+	@Test
+	@DisplayName("resolve(job, crawler): a job without the behaviour falls back to the crawler's raw configuration")
+	void resolveFromCrawlerFallback() {
+		WaitJob job = new WaitJob();
+		Crawler crawler = new Crawler();
+		crawler.setRawConfiguration(capture("none"));
+
+		CaptureSelection selection = CaptureSelection.resolve(job, crawler, CaptureProfile.FULL);
+
+		assertThat(selection.source()).isEqualTo(Source.CRAWLER);
+		assertThat(selection.requested()).isEmpty();
 	}
 }

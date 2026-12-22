@@ -13,8 +13,6 @@ import primemover.runner.context.IJobDataRecorder;
 import primemover.service.datawriter.JobDataWriter;
 import primemover.service.datawriter.PageSourceWriter;
 
-import java.util.EnumSet;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -50,6 +48,40 @@ class TaskOperatorCaptureSelectionTest {
 		assertThat(TaskOperator.unavailable(sel("all", CaptureProfile.FULL), false)).containsExactly(Artifact.HAR);
 		assertThat(TaskOperator.unavailable(sel("html", CaptureProfile.FULL), false)).isEmpty();
 		assertThat(TaskOperator.unavailable(sel("all", CaptureProfile.FULL), true)).isEmpty();
+	}
+
+	@Test
+	@DisplayName("the HAR-unavailable warning: only when the selection stores HAR, was set, and the box is the cause")
+	void warnsHarUnavailable() {
+		assertThat(TaskOperator.warnsHarUnavailable(sel(null, CaptureProfile.FULL), false, true)).isFalse();
+		assertThat(TaskOperator.warnsHarUnavailable(sel("har", CaptureProfile.FULL), false, true)).isTrue();
+		assertThat(TaskOperator.warnsHarUnavailable(sel("har", CaptureProfile.FULL), true, false)).isTrue();
+		assertThat(TaskOperator.warnsHarUnavailable(sel("html", CaptureProfile.FULL), false, true)).isFalse();
+		assertThat(TaskOperator.warnsHarUnavailable(sel("har", CaptureProfile.FULL), true, true)).isFalse();
+	}
+
+	@Test
+	@DisplayName("attachSelection: the unavailable set only for a selection that writes a manifest")
+	void attachSelection() {
+		RecordedJobData profileLevel = new RecordedJobDataBuilder(job(1L)).build();
+		TaskOperator.attachSelection(profileLevel, sel(null, CaptureProfile.FULL), false);
+		assertThat(profileLevel.getCaptureUnavailable()).isEmpty();
+
+		RecordedJobData har = new RecordedJobDataBuilder(job(2L)).build();
+		CaptureSelection harSelection = sel("har", CaptureProfile.FULL);
+		TaskOperator.attachSelection(har, harSelection, false);
+		assertThat(har.getCaptureSelection()).isSameAs(harSelection);
+		assertThat(har.getCaptureUnavailable()).containsExactly(Artifact.HAR);
+
+		RecordedJobData html = new RecordedJobDataBuilder(job(3L)).build();
+		TaskOperator.attachSelection(html, sel("html", CaptureProfile.FULL), false);
+		assertThat(html.getCaptureUnavailable()).isEmpty();
+
+		// an excluded job type: both switches on, the runner still records nothing for it
+		RecordedJobData excluded = new RecordedJobDataBuilder(job(4L)).build();
+		TaskOperator.attachSelection(excluded, sel("all", CaptureProfile.FULL), false);
+		assertThat(excluded.getCaptureUnavailable()).containsExactly(Artifact.HAR);
+		assertThat(TaskOperator.warnsHarUnavailable(sel("all", CaptureProfile.FULL), true, true)).isFalse();
 	}
 
 	@Test
@@ -124,6 +156,5 @@ class TaskOperatorCaptureSelectionTest {
 		IJobDataRecorder recorder = mock(IJobDataRecorder.class);
 		TaskOperator.recordSessionStorage(recorder, job(2L), storage, sel("storage", CaptureProfile.COMPACT), dedup);
 		verify(recorder, never()).setSessionStorageRef(any());
-		assertThat(EnumSet.of(Artifact.STORAGE)).isNotEmpty();
 	}
 }

@@ -1,5 +1,6 @@
 package primemover.model.jobs;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import primemover.anticaptcha.CaptchaSolvingType;
 import primemover.model.IJob;
 
@@ -16,6 +17,7 @@ public abstract class BaseJob implements IJob {
 	/** Per-job consent override (behaviour {@code consent}: accept | reject | ignore), null = inherit. */
 	private String consent;
 	/** Per-job capture override (behaviour {@code capture}: none | all | artifact list), null = inherit. */
+	@JsonIgnore
 	private String capture;
 
 	public BaseJob() {

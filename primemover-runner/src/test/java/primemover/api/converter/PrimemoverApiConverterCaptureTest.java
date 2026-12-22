@@ -1,6 +1,7 @@
 package primemover.api.converter;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import primemover.anticaptcha.CaptchaSolvingType;
@@ -85,6 +86,25 @@ class PrimemoverApiConverterCaptureTest {
 		}
 	}
 
+	private static IJob convertRows(List<Behaviour> rows) throws Exception {
+		Job job = new Job();
+		job.setId(7L);
+		job.setName("n");
+		job.setDescription("d");
+		job.setType("waitjob");
+		job.setBehaviors(rows);
+		Method convert = PrimemoverApiConverter.class.getDeclaredMethod("convertApiJob", Job.class,
+				CaptchaSolvingType.class);
+		convert.setAccessible(true);
+		return (IJob) convert.invoke(null, job, CaptchaSolvingType.NEVER);
+	}
+
+	private static Behaviour inactive(String name, String value) {
+		Behaviour b = behaviour(name, value);
+		b.setActive(false);
+		return b;
+	}
+
 	private static Behaviour behaviour(String name, String value) {
 		Behaviour b = new Behaviour();
 		b.setName(name);
@@ -100,6 +120,42 @@ class PrimemoverApiConverterCaptureTest {
 
 		assertThat(job).isInstanceOf(BaseJob.class);
 		assertThat(((BaseJob) job).getCapture()).isEqualTo("html,cookies");
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("jobTypes")
+	@DisplayName("a capture row with a null value is the empty string (unreadable), never absent")
+	void nullValuedRowIsEmptyString(String type, Map<String, String> needed) throws Exception {
+		List<Behaviour> rows = new ArrayList<>();
+		needed.forEach((k, v) -> rows.add(behaviour(k, v)));
+		rows.add(behaviour("capture", null));
+		Job job = new Job();
+		job.setId(7L);
+		job.setName("n");
+		job.setDescription("d");
+		job.setType(type);
+		job.setBehaviors(rows);
+		Method convert = PrimemoverApiConverter.class.getDeclaredMethod("convertApiJob", Job.class,
+				CaptchaSolvingType.class);
+		convert.setAccessible(true);
+		IJob converted = (IJob) convert.invoke(null, job, CaptchaSolvingType.NEVER);
+
+		assertThat(((BaseJob) converted).getCapture()).isEqualTo("");
+	}
+
+	@Test
+	@DisplayName("an inactive capture row is absent")
+	void inactiveRowIsAbsent() throws Exception {
+		IJob job = convertRows(List.of(inactive("capture", "none")));
+		assertThat(((BaseJob) job).getCapture()).isNull();
+	}
+
+	@Test
+	@DisplayName("the first active capture row decides; a row with a null active still applies")
+	void firstActiveRowDecides() throws Exception {
+		IJob job = convertRows(List.of(inactive("capture", "none"), behaviour("capture", "html"),
+				behaviour("capture", "all")));
+		assertThat(((BaseJob) job).getCapture()).isEqualTo("html");
 	}
 
 	@ParameterizedTest(name = "{0}")

@@ -11,9 +11,12 @@ import primemover.runner.RecordedJobData;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipEntry;
@@ -85,14 +88,14 @@ public class JobDataWriter extends RecordedJobDataBaseWriter<RecordedJobData> {
 		manifest.put("requested", names(selection.requested()));
 		manifest.put("unavailable", names(unavailable));
 		manifest.put("stored", names(stored));
-		manifest.put("source", selection.source().name().toLowerCase(java.util.Locale.ROOT));
-		manifest.put("profile", selection.profile().name().toLowerCase(java.util.Locale.ROOT));
+		manifest.put("source", selection.source().name().toLowerCase(Locale.ROOT));
+		manifest.put("profile", selection.profile().name().toLowerCase(Locale.ROOT));
 		return manifest;
 	}
 
 	/** Lower-case names in canonical (declaration) order. */
-	private static java.util.List<String> names(Set<Artifact> artifacts) {
-		return java.util.Arrays.stream(Artifact.values()).filter(artifacts::contains).map(Artifact::wireName)
+	private static List<String> names(Set<Artifact> artifacts) {
+		return Arrays.stream(Artifact.values()).filter(artifacts::contains).map(Artifact::wireName)
 				.toList();
 	}
 

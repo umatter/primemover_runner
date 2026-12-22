@@ -509,24 +509,24 @@ public class TaskOperator implements ITaskOperator {
 				logger.warn("IP-Checking (before job) was unsuccessfull for job {}", job.getId(), e);
 			}
 
-			// how much of this job to store: the crawler's capture_profile preference
+			// how each artifact is encoded: the crawler's capture_profile preference
 			CaptureProfile captureProfile = CaptureProfile
 					.of(context.getCrawler() == null ? null : context.getCrawler().getRawConfiguration());
 
-			// start MITM
-			// Determine if HAR recording should be enabled for this job type
+			// what to store: the job's capture behaviour, else the crawler's capture
+			// preference, else the profile; and whether HAR is recorded for this job
 			CaptureSelection selection = CaptureSelection.resolve(job, context.getCrawler(), captureProfile);
 			boolean runnerRecordsHar = recorderEnabled && harRecordingFilter.shouldRecordHar(job);
 			boolean shouldRecordHar = recordsHar(selection, runnerRecordsHar);
-			if (selection.stores(CaptureSelection.Artifact.HAR) && selection.writesManifest()
-					&& (!recorderEnabled || !harRecordingFilter.isEnabled()) && !warnedHarUnavailable) {
+			if (warnsHarUnavailable(selection, recorderEnabled, harRecordingFilter.isHarRecordingEnabled())
+					&& !warnedHarUnavailable) {
 				warnedHarUnavailable = true;
 				logger.warn(
 						"HAR requested by capture setting but this runner records none (recorder.enabled={}, har.recording.enabled={})",
-						recorderEnabled, harRecordingFilter.isEnabled());
+						recorderEnabled, harRecordingFilter.isHarRecordingEnabled());
 			}
 
-			// start MITM (conditionally based on job type)
+			// start MITM (only when the selection stores a HAR and the runner records one for this job)
 			if (shouldRecordHar) {
 				this.context.getRecordingProxy().startCapturing(job.getId() + '_' + job.getName());
 			} else {
@@ -623,12 +623,12 @@ public class TaskOperator implements ITaskOperator {
 				// noting to do
 			}
 
-			// capture trafic data (conditionally based on job type)
+			// capture trafic data (same condition as the start)
 			if (shouldRecordHar) {
 				String har = context.getRecordingProxy().stopCapturing();
 				dataRecorder.setHar(har);
 			} else {
-				// No HAR recording for this job type
+				// no HAR for this job: not selected, or not recorded by this runner
 				dataRecorder.setHar(null);
 			}
 
@@ -708,10 +708,7 @@ public class TaskOperator implements ITaskOperator {
 			writerFactories.forEach((factory) -> {
 				RecordedJobData recordings = jobContext.getJobDataRecorder().getRecordings();
 				recordings.addWarnings(jobWarnings);
-				recordings.setCaptureSelection(selection);
-				if (selection.writesManifest()) {
-					recordings.setCaptureUnavailable(unavailable(selection, runnerRecordsHar));
-				}
+				attachSelection(recordings, selection, runnerRecordsHar);
 				IDataWriter writer = factory.getWriter(recordings);
 				if (keepsWriter(selection, writer)) {
 					writers.add(writer);
@@ -801,6 +798,28 @@ public class TaskOperator implements ITaskOperator {
 	 */
 	static boolean recordsHar(CaptureSelection selection, boolean runnerRecordsHar) {
 		return selection.stores(CaptureSelection.Artifact.HAR) && runnerRecordsHar;
+	}
+
+	/**
+	 * Whether the "HAR requested but this runner records none" warning applies: the selection
+	 * stores a HAR, was set by a job or crawler (it writes a manifest), and the box is the cause
+	 * (no recorder wired, or HAR recording switched off). An excluded job type is not a box fault.
+	 */
+	static boolean warnsHarUnavailable(CaptureSelection selection, boolean recorderEnabled,
+			boolean harRecordingEnabled) {
+		return selection.stores(CaptureSelection.Artifact.HAR) && selection.writesManifest()
+				&& (!recorderEnabled || !harRecordingEnabled);
+	}
+
+	/**
+	 * Hands the selection to the job's recordings; the unavailable set only when the selection
+	 * writes a manifest (a profile-level selection leaves the archive as it always was).
+	 */
+	static void attachSelection(RecordedJobData data, CaptureSelection selection, boolean runnerRecordsHar) {
+		data.setCaptureSelection(selection);
+		if (selection.writesManifest()) {
+			data.setCaptureUnavailable(unavailable(selection, runnerRecordsHar));
+		}
 	}
 
 	/** Artifacts the selection wants that this runner cannot deliver: today only a HAR it does not record. */
