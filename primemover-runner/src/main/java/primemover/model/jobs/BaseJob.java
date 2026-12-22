@@ -15,6 +15,8 @@ public abstract class BaseJob implements IJob {
 	private boolean resetPreviousFailure = RESET_PREVOUS_FAILURE_DEFAULT;
 	/** Per-job consent override (behaviour {@code consent}: accept | reject | ignore), null = inherit. */
 	private String consent;
+	/** Per-job capture override (behaviour {@code capture}: none | all | artifact list), null = inherit. */
+	private String capture;
 
 	public BaseJob() {
 		super();
@@ -31,6 +33,14 @@ public abstract class BaseJob implements IJob {
 
 	public void setConsent(String consent) {
 		this.consent = consent;
+	}
+
+	public String getCapture() {
+		return capture;
+	}
+
+	public void setCapture(String capture) {
+		this.capture = capture;
 	}
 
 	public void setTask(String task) {

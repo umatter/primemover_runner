@@ -148,4 +148,17 @@ class CaptureSelectionTest {
 		assertThat(Artifact.HAR.wireName()).isEqualTo("har");
 		assertThat(Artifact.STORAGE.wireName()).isEqualTo("storage");
 	}
+
+	@Test
+	@DisplayName("resolve(job, crawler): a BaseJob's capture behaviour decides at JOB; a null crawler is fine")
+	void resolveFromJobAndCrawler() {
+		primemover.model.jobs.WaitJob job = new primemover.model.jobs.WaitJob();
+		job.setCapture("html");
+
+		CaptureSelection selection = CaptureSelection.resolve(job, null, CaptureProfile.FULL);
+
+		assertThat(selection.source()).isEqualTo(Source.JOB);
+		assertThat(selection.stores(Artifact.HTML)).isTrue();
+		assertThat(selection.stores(Artifact.HAR)).isFalse();
+	}
 }

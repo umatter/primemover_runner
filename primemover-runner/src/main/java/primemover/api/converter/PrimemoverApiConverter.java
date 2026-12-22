@@ -7,6 +7,7 @@ import org.openqa.selenium.InvalidArgumentException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import primemover.anticaptcha.CaptchaSolvingType;
+import primemover.capture.CaptureSelection;
 import primemover.api.model.*;
 import primemover.model.*;
 import primemover.model.Configuration;
@@ -146,6 +147,7 @@ public class PrimemoverApiConverter {
 		job.setIsFailsave(isFailsave);
 		job.setTask(behaviours.get("task"));
 		job.setConsent(behaviours.get("consent"));
+		job.setCapture(behaviours.get(CaptureSelection.BEHAVIOUR));
 
 		// set reset field
 		boolean isResetPreviousFailure = isResetPreviousFailureDefault;
@@ -511,7 +513,11 @@ public class PrimemoverApiConverter {
 	 */
 	private static IJob convertApiClearStorageJob(Long id, String name, String description,
 			Map<String, String> behaviors) {
-		return new ClearStorageJob(id, name, description, ClearStorageScope.parse(behaviors.get("scope")));
+		ClearStorageJob job = new ClearStorageJob(id, name, description,
+				ClearStorageScope.parse(behaviors.get("scope")));
+		// built by constructor, so setBaseFields never runs for it
+		job.setCapture(behaviors.get(CaptureSelection.BEHAVIOUR));
+		return job;
 	}
 
 	/**
@@ -521,8 +527,11 @@ public class PrimemoverApiConverter {
 	 */
 	private static IJob convertApiAssertProxyJob(Long id, String name, String description,
 			Map<String, String> behaviors) {
-		return new AssertProxyByOxylabsJob(id, name, description, behaviors.get("ip"), behaviors.get("country"),
-				behaviors.get("city"));
+		AssertProxyByOxylabsJob job = new AssertProxyByOxylabsJob(id, name, description, behaviors.get("ip"),
+				behaviors.get("country"), behaviors.get("city"));
+		// built by constructor, so setBaseFields never runs for it
+		job.setCapture(behaviors.get(CaptureSelection.BEHAVIOUR));
+		return job;
 	}
 
 	private static Configuration convertApiConfiguration(primemover.api.model.Configuration item) {

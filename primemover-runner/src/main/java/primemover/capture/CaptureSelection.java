@@ -4,6 +4,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import primemover.api.model.Configuration;
 import primemover.api.model.Preference;
+import primemover.model.Crawler;
+import primemover.model.IJob;
+import primemover.model.jobs.BaseJob;
 
 import javax.annotation.Nullable;
 import java.util.Collections;
@@ -95,6 +98,13 @@ public final class CaptureSelection {
 			artifacts.add(match);
 		}
 		return Optional.of(artifacts);
+	}
+
+	/** Same as {@link #resolve(String, Configuration, CaptureProfile, Long)}, reading a job and its crawler. */
+	public static CaptureSelection resolve(IJob job, @Nullable Crawler crawler, CaptureProfile profile) {
+		String behaviour = job instanceof BaseJob ? ((BaseJob) job).getCapture() : null;
+		Configuration raw = crawler == null ? null : crawler.getRawConfiguration();
+		return resolve(behaviour, raw, profile, job != null ? job.getId() : null);
 	}
 
 	public static CaptureSelection resolve(@Nullable String jobBehaviour,
