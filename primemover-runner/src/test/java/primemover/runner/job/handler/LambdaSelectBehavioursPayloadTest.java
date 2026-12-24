@@ -59,6 +59,19 @@ class LambdaSelectBehavioursPayloadTest {
 	}
 
 	@Test
+	@DisplayName("the job's capture setting is not part of the decision function's payload")
+	void captureIsNotInThePayload() throws Exception {
+		LambdaSelectJob job = new LambdaSelectJob();
+		job.setLinkType(LambdaLinkType.FUNCTION_NAME);
+		job.setLinkValue("bot-decision-yt");
+		job.setCapture("html");
+
+		String json = handlerMapper().writeValueAsString(new LambdaSelectJobParam(job, null, "src", null));
+
+		assertThat(handlerMapper().readTree(json).get("job").has("capture")).isFalse();
+	}
+
+	@Test
 	@DisplayName("a job without behaviours serialises them as null, which the decision function tolerates")
 	void nullBehavioursAreTolerated() throws Exception {
 		LambdaSelectJob job = new LambdaSelectJob();

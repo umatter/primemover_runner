@@ -23,6 +23,7 @@ import primemover.anticaptcha.CaptchaSolverFactory;
 import primemover.anticaptcha.ChallengePageDetector;
 import primemover.anticaptcha.ICaptchaSolver;
 import primemover.capture.CaptureProfile;
+import primemover.capture.CaptureSelection;
 import primemover.capture.HarRecordingFilter;
 import primemover.capture.RecordingProxy;
 import primemover.capture.RecordingProxyFactory;
@@ -52,6 +53,7 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -208,6 +210,13 @@ public class TaskOperator implements ITaskOperator {
 	 * only by a compact capture (one TaskOperator runs one crawler's job list).
 	 */
 	private final SessionStorageDeduplicator sessionStorageDedup = new SessionStorageDeduplicator();
+
+	/** Whether the HAR recorder proxy is wired in at all ({@code recorder.enabled}; absent = off, as in Config). */
+	@Value("${recorder.enabled:false}")
+	private boolean recorderEnabled;
+
+	/** The "HAR requested but this runner records none" warning is logged once per session. */
+	private boolean warnedHarUnavailable = false;
 
 	private IpService ipService;
 
@@ -500,15 +509,24 @@ public class TaskOperator implements ITaskOperator {
 				logger.warn("IP-Checking (before job) was unsuccessfull for job {}", job.getId(), e);
 			}
 
-			// how much of this job to store: the crawler's capture_profile preference
+			// how each artifact is encoded: the crawler's capture_profile preference
 			CaptureProfile captureProfile = CaptureProfile
 					.of(context.getCrawler() == null ? null : context.getCrawler().getRawConfiguration());
 
-			// start MITM
-			// Determine if HAR recording should be enabled for this job type
-			boolean shouldRecordHar = recordsHar(captureProfile, harRecordingFilter.shouldRecordHar(job));
+			// what to store: the job's capture behaviour, else the crawler's capture
+			// preference, else the profile; and whether HAR is recorded for this job
+			CaptureSelection selection = CaptureSelection.resolve(job, context.getCrawler(), captureProfile);
+			boolean runnerRecordsHar = recorderEnabled && harRecordingFilter.shouldRecordHar(job);
+			boolean shouldRecordHar = recordsHar(selection, runnerRecordsHar);
+			if (warnsHarUnavailable(selection, recorderEnabled, harRecordingFilter.isHarRecordingEnabled())
+					&& !warnedHarUnavailable) {
+				warnedHarUnavailable = true;
+				logger.warn(
+						"HAR requested by capture setting but this runner records none (recorder.enabled={}, har.recording.enabled={})",
+						recorderEnabled, harRecordingFilter.isHarRecordingEnabled());
+			}
 
-			// start MITM (conditionally based on job type)
+			// start MITM (only when the selection stores a HAR and the runner records one for this job)
 			if (shouldRecordHar) {
 				this.context.getRecordingProxy().startCapturing(job.getId() + '_' + job.getName());
 			} else {
@@ -605,12 +623,12 @@ public class TaskOperator implements ITaskOperator {
 				// noting to do
 			}
 
-			// capture trafic data (conditionally based on job type)
+			// capture trafic data (same condition as the start)
 			if (shouldRecordHar) {
 				String har = context.getRecordingProxy().stopCapturing();
 				dataRecorder.setHar(har);
 			} else {
-				// No HAR recording for this job type
+				// no HAR for this job: not selected, or not recorded by this runner
 				dataRecorder.setHar(null);
 			}
 
@@ -639,7 +657,7 @@ public class TaskOperator implements ITaskOperator {
 
 			try {
 				recordSessionStorage(dataRecorder, job, primemover.util.SessionStorage.getItems(context.getDriver()),
-						captureProfile, sessionStorageDedup);
+						selection, sessionStorageDedup);
 			} catch (Exception ex) {
 				logger.warn("Could not read session storage for job {}", job.getId(), ex);
 				dataRecorder.setSessionStorage(null);
@@ -690,8 +708,9 @@ public class TaskOperator implements ITaskOperator {
 			writerFactories.forEach((factory) -> {
 				RecordedJobData recordings = jobContext.getJobDataRecorder().getRecordings();
 				recordings.addWarnings(jobWarnings);
+				attachSelection(recordings, selection, runnerRecordsHar);
 				IDataWriter writer = factory.getWriter(recordings);
-				if (keepsWriter(captureProfile, writer)) {
+				if (keepsWriter(selection, writer)) {
 					writers.add(writer);
 				}
 			});
@@ -774,23 +793,53 @@ public class TaskOperator implements ITaskOperator {
 	}
 
 	/**
-	 * Whether this job's traffic is captured as HAR: where the job type allows it
-	 * ({@code har.recording.excludeJobTypes}), and only under a
-	 * {@link CaptureProfile#FULL} capture. A compact capture skips the HAR; the
-	 * recorder itself stays in the browser's path either way.
+	 * Whether this job's traffic is captured as HAR: the selection stores it, and
+	 * this runner records HAR for this job (recorder on, filter allowing the job type).
 	 */
-	static boolean recordsHar(CaptureProfile profile, boolean jobTypeRecordsHar) {
-		return profile.recordsHar() && jobTypeRecordsHar;
+	static boolean recordsHar(CaptureSelection selection, boolean runnerRecordsHar) {
+		return selection.stores(CaptureSelection.Artifact.HAR) && runnerRecordsHar;
 	}
 
 	/**
-	 * Whether this writer runs for a job of this capture profile. A compact capture
-	 * drops only the separate {@code page-finalsource} object: the job-data ZIP holds
-	 * the same page source, and the lambda job's own object still holds the page its
-	 * decision was made on.
+	 * Whether the "HAR requested but this runner records none" warning applies: the selection
+	 * stores a HAR, was set by a job or crawler (it writes a manifest), and the box is the cause
+	 * (no recorder wired, or HAR recording switched off). An excluded job type is not a box fault.
 	 */
-	static boolean keepsWriter(CaptureProfile profile, IDataWriter writer) {
-		return profile.writesSeparatePageSource() || !WriterUtil.isPageSourceWriter(writer);
+	static boolean warnsHarUnavailable(CaptureSelection selection, boolean recorderEnabled,
+			boolean harRecordingEnabled) {
+		return selection.stores(CaptureSelection.Artifact.HAR) && selection.writesManifest()
+				&& (!recorderEnabled || !harRecordingEnabled);
+	}
+
+	/**
+	 * Hands the selection to the job's recordings; the unavailable set only when the selection
+	 * writes a manifest (a profile-level selection leaves the archive as it always was).
+	 */
+	static void attachSelection(RecordedJobData data, CaptureSelection selection, boolean runnerRecordsHar) {
+		data.setCaptureSelection(selection);
+		if (selection.writesManifest()) {
+			data.setCaptureUnavailable(unavailable(selection, runnerRecordsHar));
+		}
+	}
+
+	/** Artifacts the selection wants that this runner cannot deliver: today only a HAR it does not record. */
+	static Set<CaptureSelection.Artifact> unavailable(CaptureSelection selection, boolean runnerRecordsHar) {
+		if (selection.stores(CaptureSelection.Artifact.HAR) && !runnerRecordsHar) {
+			return EnumSet.of(CaptureSelection.Artifact.HAR);
+		}
+		return EnumSet.noneOf(CaptureSelection.Artifact.class);
+	}
+
+	/**
+	 * Whether this writer runs for this job's selection. Only the separate
+	 * {@code page-finalsource} object is optional: it needs the HTML selected and a
+	 * profile that writes it. The job-data ZIP always runs and filters its own entries.
+	 */
+	static boolean keepsWriter(CaptureSelection selection, IDataWriter writer) {
+		if (!WriterUtil.isPageSourceWriter(writer)) {
+			return true;
+		}
+		return selection.stores(CaptureSelection.Artifact.HTML) && selection.profile().writesSeparatePageSource();
 	}
 
 	/**
@@ -817,9 +866,10 @@ public class TaskOperator implements ITaskOperator {
 	 * the job-data writer stores the pointer when there is one.
 	 */
 	static void recordSessionStorage(IJobDataRecorder recorder, IJob job, @Nullable String storage,
-			CaptureProfile profile, SessionStorageDeduplicator dedup) {
+			CaptureSelection selection, SessionStorageDeduplicator dedup) {
 		recorder.setSessionStorage(storage);
-		if (profile.dedupesSessionStorage()) {
+		// a job that does not store STORAGE takes no part in the dedup
+		if (selection.profile().dedupesSessionStorage() && selection.stores(CaptureSelection.Artifact.STORAGE)) {
 			dedup.check(job.getId(), StorageUtility.getIdentifier("static-jobdata", job), storage)
 					.ifPresent(recorder::setSessionStorageRef);
 		}
