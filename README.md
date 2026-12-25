@@ -176,11 +176,33 @@ For detailed information, see our comprehensive documentation:
 
 ## Support
 
-This is an enterprise automation tool designed for technical teams. Proper configuration and deployment require understanding of web technologies, browser automation, and the specific websites being targeted.
+Configuring and deploying the runner assumes familiarity with browser automation and with the
+websites being studied. Guides are in the `doc/` directory; the wider PrimeMover ecosystem
+(API, GUI, orchestrator) is described in the
+[orchestrator repository](https://github.com/umatter/primemover-orchestrator).
 
-For detailed documentation and guides, see the `doc/` directory.
+## Key material
+
+No private keys or keystores are tracked. The HAR recorder needs a CA keystore at
+`recorder.certificate.path` (default `cert/2024/ca-cert.p12`); generate one per installation with
+`primemover-runner/util/create-ca-keystore.sh` and put its password in the untracked
+`config/secrets.properties` (see `secrets.properties.template`).
+
+## Anti-Captcha browser extension
+
+The Anti-Captcha browser extension is not part of this repository. It is needed only when
+captchas are solved through the extension (`anticaptcha.extension.firefox` /
+`anticaptcha.extension.chrome` in `config/application.properties`); solving through the
+Anti-Captcha API needs no extension. Download it from https://anti-captcha.com and place the
+file in `primemover-runner/anticaptcha/` under the name those two settings point to. The
+directory's `.crx` and `.xpi` files are ignored by git.
+
+## Funding
+
+Development of PrimeMover was funded by the Swiss National Science Foundation (SNSF),
+grants 100018_207698 and CRSK-1_190429.
 
 ## License
 
-[Add your license information here]
-
+MIT, see [LICENSE](LICENSE). Multilogin's OpenAPI description in `primemover-generated/` remains under
+Multilogin's own terms.

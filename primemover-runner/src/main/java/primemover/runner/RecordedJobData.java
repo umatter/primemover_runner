@@ -2,6 +2,8 @@ package primemover.runner;
 
 import org.openqa.selenium.Cookie;
 import org.springframework.util.StringUtils;
+import primemover.capture.CaptureSelection;
+import primemover.capture.SessionStorageRef;
 import primemover.model.IJob;
 import primemover.model.LocationInfo;
 import primemover.service.datawriter.IRecordedData;
@@ -9,6 +11,7 @@ import primemover.service.datawriter.IRecordedData;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.Collection;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -16,6 +19,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class RecordedJobData implements IRecordedData {
 
 	private byte[] screenshot;
+	private String screenshotExtension = "png";
+	private SessionStorageRef sessionStorageRef;
 	private String har;
 	private String pageSource;
 	private Set<Cookie> cookies;
@@ -44,6 +49,9 @@ public class RecordedJobData implements IRecordedData {
 	 * executor thread and may be read while more warnings arrive.
 	 */
 	private final List<String> warnings = new CopyOnWriteArrayList<>();
+	@Nullable
+	private CaptureSelection captureSelection;
+	private Set<CaptureSelection.Artifact> captureUnavailable = EnumSet.noneOf(CaptureSelection.Artifact.class);
 	@Nonnull
 	private IJob job;
 
@@ -58,6 +66,8 @@ public class RecordedJobData implements IRecordedData {
 		this.location = builder.getLocation();
 		this.har = builder.getHar();
 		this.screenshot = builder.getScreenshot();
+		this.screenshotExtension = builder.getScreenshotExtension();
+		this.sessionStorageRef = builder.getSessionStorageRef();
 		this.captchaResults = builder.getCaptchaResults();
 	}
 
@@ -139,6 +149,20 @@ public class RecordedJobData implements IRecordedData {
 		return this.screenshot != null;
 	}
 
+	/** {@code png}, or {@code jpg} when a compact capture re-encoded it. */
+	public String getScreenshotExtension() {
+		return this.screenshotExtension;
+	}
+
+	/** The pointer stored instead of an unchanged session storage, or {@code null}. */
+	public SessionStorageRef getSessionStorageRef() {
+		return this.sessionStorageRef;
+	}
+
+	public boolean hasSessionStorageRef() {
+		return this.sessionStorageRef != null;
+	}
+
 	public LocationInfo getLocation() {
 		return location;
 	}
@@ -180,5 +204,27 @@ public class RecordedJobData implements IRecordedData {
 
 	public boolean hasWarnings() {
 		return !warnings.isEmpty();
+	}
+
+	/** What this job stores, or {@code null} when none is attached: everything recorded is written. */
+	public void setCaptureSelection(@Nullable CaptureSelection selection) {
+		this.captureSelection = selection;
+	}
+
+	@Nullable
+	public CaptureSelection getCaptureSelection() {
+		return captureSelection;
+	}
+
+	/** Artifacts the runner cannot record for this job; reported in the capture manifest. */
+	public void setCaptureUnavailable(Set<CaptureSelection.Artifact> unavailable) {
+		this.captureUnavailable = unavailable == null || unavailable.isEmpty()
+				? EnumSet.noneOf(CaptureSelection.Artifact.class)
+				: EnumSet.copyOf(unavailable);
+	}
+
+	/** Never {@code null}. */
+	public Set<CaptureSelection.Artifact> getCaptureUnavailable() {
+		return captureUnavailable;
 	}
 }

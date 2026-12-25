@@ -7,6 +7,7 @@ import org.openqa.selenium.InvalidArgumentException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import primemover.anticaptcha.CaptchaSolvingType;
+import primemover.capture.CaptureSelection;
 import primemover.api.model.*;
 import primemover.model.*;
 import primemover.model.Configuration;
@@ -135,6 +136,25 @@ public class PrimemoverApiConverter {
 		return map;
 	}
 
+	/**
+	 * The job's capture value, decided from its behaviour rows. The first <em>active</em> row named
+	 * {@code capture} decides (a row whose {@code active} is null still applies; an inactive row is
+	 * absent). A row that is present with a null value comes back as the empty string, an unreadable
+	 * value that the resolver treats as "nothing set anywhere", never as absent. No such row: null.
+	 */
+	static String captureBehaviour(List<primemover.api.model.Behaviour> rows) {
+		if (rows == null) {
+			return null;
+		}
+		for (primemover.api.model.Behaviour row : rows) {
+			if (!CaptureSelection.BEHAVIOUR.equals(row.getName()) || Boolean.FALSE.equals(row.getActive())) {
+				continue;
+			}
+			return row.getValue() == null ? "" : row.getValue();
+		}
+		return null;
+	}
+
 	private static <JobType extends BaseJob> void setBaseFields(JobType job, Long id, String name, String description,
 			CaptchaSolvingType captchaSolving, boolean isFailsave, boolean isResetPreviousFailureDefault,
 			Map<String, String> behaviours) {
@@ -146,6 +166,7 @@ public class PrimemoverApiConverter {
 		job.setIsFailsave(isFailsave);
 		job.setTask(behaviours.get("task"));
 		job.setConsent(behaviours.get("consent"));
+		job.setCapture(behaviours.get(CaptureSelection.BEHAVIOUR));
 
 		// set reset field
 		boolean isResetPreviousFailure = isResetPreviousFailureDefault;
@@ -418,6 +439,12 @@ public class PrimemoverApiConverter {
 
 		// grab behavior list
 		Map<String, String> behaviors = convertApiBehaviourList(job.getBehaviors());
+		String capture = captureBehaviour(job.getBehaviors());
+		if (capture == null) {
+			behaviors.remove(CaptureSelection.BEHAVIOUR);
+		} else {
+			behaviors.put(CaptureSelection.BEHAVIOUR, capture);
+		}
 
 		// Anti-Captcha
 		CaptchaSolvingType captchaSolving = defaultCaptchaSolving;
@@ -489,6 +516,9 @@ public class PrimemoverApiConverter {
 			res = convertApiLambdaSelectJob(job.getId(), job.getName(), job.getDescription(), captchaSolving,
 					behaviors);
 			break;
+		case "clearstoragejob":
+			res = convertApiClearStorageJob(job.getId(), job.getName(), job.getDescription(), behaviors);
+			break;
 		case "assertproxyjob": // provider-neutral name from the spec DSL
 		case "assertproxybyoxylabsjob":
 			res = convertApiAssertProxyJob(job.getId(), job.getName(), job.getDescription(), behaviors);
@@ -501,14 +531,32 @@ public class PrimemoverApiConverter {
 	}
 
 	/**
+	 * Clear browsing data. The {@code scope} behaviour is required and
+	 * is validated by {@link ClearStorageScope#parse}: an absent or misspelt scope fails the
+	 * job rather than defaulting, because a job that quietly clears nothing while the
+	 * experiment record says it cleared is a silent second control arm.
+	 */
+	private static IJob convertApiClearStorageJob(Long id, String name, String description,
+			Map<String, String> behaviors) {
+		ClearStorageJob job = new ClearStorageJob(id, name, description,
+				ClearStorageScope.parse(behaviors.get("scope")));
+		// built by constructor, so setBaseFields never runs for it
+		job.setCapture(behaviors.get(CaptureSelection.BEHAVIOUR));
+		return job;
+	}
+
+	/**
 	 * Assert the exit IP's geolocation via ip.oxylabs.io. Expectations come from the
 	 * behaviours {@code ip}, {@code country} and {@code city}; at least one must be
 	 * present, which {@link AssertProxyJob} enforces.
 	 */
 	private static IJob convertApiAssertProxyJob(Long id, String name, String description,
 			Map<String, String> behaviors) {
-		return new AssertProxyByOxylabsJob(id, name, description, behaviors.get("ip"), behaviors.get("country"),
-				behaviors.get("city"));
+		AssertProxyByOxylabsJob job = new AssertProxyByOxylabsJob(id, name, description, behaviors.get("ip"),
+				behaviors.get("country"), behaviors.get("city"));
+		// built by constructor, so setBaseFields never runs for it
+		job.setCapture(behaviors.get(CaptureSelection.BEHAVIOUR));
+		return job;
 	}
 
 	private static Configuration convertApiConfiguration(primemover.api.model.Configuration item) {

@@ -429,6 +429,9 @@ class TaskOperatorBrowserRestartTest {
 		ReflectionTestUtils.setField(operator, "jobService", jobService);
 		ReflectionTestUtils.setField(operator, "runJobHandler", dispatcher);
 		ReflectionTestUtils.setField(operator, "harRecordingFilter", harFilter);
+		// the recorder is wired in on this box (recorder.enabled=true); without it
+		// no job records a HAR, whatever the filter says
+		ReflectionTestUtils.setField(operator, "recorderEnabled", true);
 		ReflectionTestUtils.setField(operator, "runCaptchaChecks", false);
 		ReflectionTestUtils.setField(operator, "skipIpRecording", true);
 		((AtomicBoolean) ReflectionTestUtils.getField(operator, "isSetup")).set(true);

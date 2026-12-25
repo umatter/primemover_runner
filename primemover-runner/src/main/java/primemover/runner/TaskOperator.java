@@ -24,9 +24,13 @@ import primemover.multilogin.mlx.MlxErrors;
 import primemover.anticaptcha.CaptchaSolverFactory;
 import primemover.anticaptcha.ChallengePageDetector;
 import primemover.anticaptcha.ICaptchaSolver;
+import primemover.capture.CaptureProfile;
+import primemover.capture.CaptureSelection;
 import primemover.capture.HarRecordingFilter;
 import primemover.capture.RecordingProxy;
 import primemover.capture.RecordingProxyFactory;
+import primemover.capture.ScreenshotEncoder;
+import primemover.capture.SessionStorageDeduplicator;
 import primemover.model.*;
 import primemover.model.jobs.LambdaSelectJob;
 import primemover.model.jobs.VisitJob;
@@ -43,6 +47,8 @@ import primemover.service.*;
 import primemover.service.datawriter.DataWriterCachingDecorator;
 import primemover.service.datawriter.IDataWriter;
 import primemover.service.datawriter.IDataWriterFactory;
+import primemover.service.datawriter.StorageUtility;
+import primemover.service.datawriter.WriterUtil;
 
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -50,6 +56,7 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -57,6 +64,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+
+import javax.annotation.Nullable;
 
 /**
  * Entry point for a task run. The operator will first setup the running context
@@ -235,6 +244,23 @@ public class TaskOperator implements ITaskOperator {
 
 	@Autowired
 	private HarRecordingFilter harRecordingFilter;
+
+	/** JPEG quality (1..100) of a compact capture's screenshot. */
+	@Value("${capture.compact.jpegQuality:80}")
+	private int compactJpegQuality = 80;
+
+	/**
+	 * This session's record of which job holds its session storage in full; used
+	 * only by a compact capture (one TaskOperator runs one crawler's job list).
+	 */
+	private final SessionStorageDeduplicator sessionStorageDedup = new SessionStorageDeduplicator();
+
+	/** Whether the HAR recorder proxy is wired in at all ({@code recorder.enabled}; absent = off, as in Config). */
+	@Value("${recorder.enabled:false}")
+	private boolean recorderEnabled;
+
+	/** The "HAR requested but this runner records none" warning is logged once per session. */
+	private boolean warnedHarUnavailable = false;
 
 	private IpService ipService;
 
@@ -539,11 +565,24 @@ public class TaskOperator implements ITaskOperator {
 				logger.warn("IP-Checking (before job) was unsuccessfull for job {}", job.getId(), e);
 			}
 
-			// start MITM
-			// Determine if HAR recording should be enabled for this job type
-			boolean shouldRecordHar = harRecordingFilter.shouldRecordHar(job);
+			// how each artifact is encoded: the crawler's capture_profile preference
+			CaptureProfile captureProfile = CaptureProfile
+					.of(context.getCrawler() == null ? null : context.getCrawler().getRawConfiguration());
 
-			// start MITM (conditionally based on job type)
+			// what to store: the job's capture behaviour, else the crawler's capture
+			// preference, else the profile; and whether HAR is recorded for this job
+			CaptureSelection selection = CaptureSelection.resolve(job, context.getCrawler(), captureProfile);
+			boolean runnerRecordsHar = recorderEnabled && harRecordingFilter.shouldRecordHar(job);
+			boolean shouldRecordHar = recordsHar(selection, runnerRecordsHar);
+			if (warnsHarUnavailable(selection, recorderEnabled, harRecordingFilter.isHarRecordingEnabled())
+					&& !warnedHarUnavailable) {
+				warnedHarUnavailable = true;
+				logger.warn(
+						"HAR requested by capture setting but this runner records none (recorder.enabled={}, har.recording.enabled={})",
+						recorderEnabled, harRecordingFilter.isHarRecordingEnabled());
+			}
+
+			// start MITM (only when the selection stores a HAR and the runner records one for this job)
 			if (shouldRecordHar) {
 				this.context.getRecordingProxy().startCapturing(job.getId() + '_' + job.getName());
 			} else {
@@ -628,15 +667,21 @@ public class TaskOperator implements ITaskOperator {
 				logger.debug("Could not read current URL for challenge-page check. jobid {}", job.getId(), ex);
 			}
 
-			Optional<String> challenge = challengeWarning(currentUrl, pageSource, captchaSolvedFor(dataRecorder));
+			CaptchaSolverResultHolder captchaResults = captchaResultsFor(dataRecorder);
+			Optional<String> challenge = challengeWarning(currentUrl, pageSource, solvedOnFinalPage(captchaResults));
 			if (challenge.isPresent()) {
 				// a challenge page IS a captcha, so say so on the same field the API
 				// already stores -- without touching the substring rule that sets it
 				captchaFound = true;
 				JobDiagnostics.addWarning(challenge.get());
 			}
+			if (captchaResults != null && captchaResults.isAnyCaptchaDetected()) {
+				// so is one the solver met and got past before the page was read
+				captchaFound = true;
+			}
 
-			reportJobState(job, JobState.STORINGDATA, null, captchaFound, null, null, null);
+			reportJobState(job, JobState.STORINGDATA, null, captchaFound, captchaSolvedReport(captchaResults), null,
+					null);
 
 			// save capturing screenshot
 			try {
@@ -645,17 +690,19 @@ public class TaskOperator implements ITaskOperator {
 					TakesScreenshot camera = (TakesScreenshot) driver;
 					byte[] screenshot = camera.getScreenshotAs(OutputType.BYTES);
 
-					dataRecorder.setScreenshot(screenshot);
+					recordScreenshot(dataRecorder, screenshot, captureProfile, compactJpegQuality);
 				}
 			} catch (Exception e) {
 				// noting to do
 			}
 
-			// capture trafic data (conditionally based on job type; already
-			// stopped if the browser froze)
+			// capture trafic data (same condition as the start; already stopped
+			// if the browser froze)
 			if (shouldRecordHar) {
 				har = context.getRecordingProxy().stopCapturing();
 			}
+			// null when there is no HAR for this job: not selected, or not recorded
+			// by this runner
 			dataRecorder.setHar(har);
 
 			// capture page data
@@ -682,7 +729,8 @@ public class TaskOperator implements ITaskOperator {
 			}
 
 			try {
-				dataRecorder.setSessionStorage(primemover.util.SessionStorage.getItems(driver));
+				recordSessionStorage(dataRecorder, job, primemover.util.SessionStorage.getItems(driver), selection,
+						sessionStorageDedup);
 			} catch (Exception ex) {
 				logger.warn("Could not read session storage for job {}", job.getId(), ex);
 				dataRecorder.setSessionStorage(null);
@@ -733,7 +781,11 @@ public class TaskOperator implements ITaskOperator {
 			writerFactories.forEach((factory) -> {
 				RecordedJobData recordings = jobContext.getJobDataRecorder().getRecordings();
 				recordings.addWarnings(jobWarnings);
-				writers.add(factory.getWriter(recordings));
+				attachSelection(recordings, selection, runnerRecordsHar);
+				IDataWriter writer = factory.getWriter(recordings);
+				if (keepsWriter(selection, writer)) {
+					writers.add(writer);
+				}
 			});
 
 			boolean writeRes = true;
@@ -763,6 +815,9 @@ public class TaskOperator implements ITaskOperator {
 					}
 				}
 			}
+
+			// a full session storage copy may be pointed at only once it is stored
+			sessionStorageDedup.written(job.getId(), writeRes);
 
 			if (writeRes && runJobResult && jobWarnings.isEmpty()) {
 				logger.info("Done running job {}", job.getId());
@@ -814,6 +869,89 @@ public class TaskOperator implements ITaskOperator {
 	}
 
 	/**
+	 * Whether this job's traffic is captured as HAR: the selection stores it, and
+	 * this runner records HAR for this job (recorder on, filter allowing the job type).
+	 */
+	static boolean recordsHar(CaptureSelection selection, boolean runnerRecordsHar) {
+		return selection.stores(CaptureSelection.Artifact.HAR) && runnerRecordsHar;
+	}
+
+	/**
+	 * Whether the "HAR requested but this runner records none" warning applies: the selection
+	 * stores a HAR, was set by a job or crawler (it writes a manifest), and the box is the cause
+	 * (no recorder wired, or HAR recording switched off). An excluded job type is not a box fault.
+	 */
+	static boolean warnsHarUnavailable(CaptureSelection selection, boolean recorderEnabled,
+			boolean harRecordingEnabled) {
+		return selection.stores(CaptureSelection.Artifact.HAR) && selection.writesManifest()
+				&& (!recorderEnabled || !harRecordingEnabled);
+	}
+
+	/**
+	 * Hands the selection to the job's recordings; the unavailable set only when the selection
+	 * writes a manifest (a profile-level selection leaves the archive as it always was).
+	 */
+	static void attachSelection(RecordedJobData data, CaptureSelection selection, boolean runnerRecordsHar) {
+		data.setCaptureSelection(selection);
+		if (selection.writesManifest()) {
+			data.setCaptureUnavailable(unavailable(selection, runnerRecordsHar));
+		}
+	}
+
+	/** Artifacts the selection wants that this runner cannot deliver: today only a HAR it does not record. */
+	static Set<CaptureSelection.Artifact> unavailable(CaptureSelection selection, boolean runnerRecordsHar) {
+		if (selection.stores(CaptureSelection.Artifact.HAR) && !runnerRecordsHar) {
+			return EnumSet.of(CaptureSelection.Artifact.HAR);
+		}
+		return EnumSet.noneOf(CaptureSelection.Artifact.class);
+	}
+
+	/**
+	 * Whether this writer runs for this job's selection. Only the separate
+	 * {@code page-finalsource} object is optional: it needs the HTML selected and a
+	 * profile that writes it. The job-data ZIP always runs and filters its own entries.
+	 */
+	static boolean keepsWriter(CaptureSelection selection, IDataWriter writer) {
+		if (!WriterUtil.isPageSourceWriter(writer)) {
+			return true;
+		}
+		return selection.stores(CaptureSelection.Artifact.HTML) && selection.profile().writesSeparatePageSource();
+	}
+
+	/**
+	 * The screenshot as the driver returned it (PNG), or under a compact capture as
+	 * a JPEG -- falling back to the PNG when it cannot be re-encoded, so a
+	 * screenshot is never lost to the conversion.
+	 */
+	static void recordScreenshot(IJobDataRecorder recorder, byte[] png, CaptureProfile profile, int jpegQuality) {
+		if (profile.jpegScreenshot()) {
+			Optional<byte[]> jpeg = ScreenshotEncoder.toJpeg(png, jpegQuality);
+			if (jpeg.isPresent()) {
+				recorder.setScreenshot(jpeg.get(), "jpg");
+				return;
+			}
+			logger.warn("screenshot could not be re-encoded as JPEG; storing the PNG");
+		}
+		recorder.setScreenshot(png);
+	}
+
+	/**
+	 * The session storage, and under a compact capture a pointer instead of it when
+	 * it is unchanged since the job of this session that stored it in full. The
+	 * content stays on the recorder either way (the dead-browser check reads it);
+	 * the job-data writer stores the pointer when there is one.
+	 */
+	static void recordSessionStorage(IJobDataRecorder recorder, IJob job, @Nullable String storage,
+			CaptureSelection selection, SessionStorageDeduplicator dedup) {
+		recorder.setSessionStorage(storage);
+		// a job that does not store STORAGE takes no part in the dedup
+		if (selection.profile().dedupesSessionStorage() && selection.stores(CaptureSelection.Artifact.STORAGE)) {
+			dedup.check(job.getId(), StorageUtility.getIdentifier("static-jobdata", job), storage)
+					.ifPresent(recorder::setSessionStorageRef);
+		}
+	}
+
+	/**
 	 * The warning a job earns for ending on a known challenge page, or empty.
 	 *
 	 * <p>
@@ -835,7 +973,8 @@ public class TaskOperator implements ITaskOperator {
 	 *
 	 * @param currentUrl the browser's current URL, or {@code null} if unreadable
 	 * @param pageSource the page source, or {@code null} if unreadable
-	 * @param solved     whether a captcha was actually solved during this job
+	 * @param solved     whether the solver got the page this job ended on past a
+	 *                   challenge ({@link #solvedOnFinalPage})
 	 */
 	static Optional<String> challengeWarning(String currentUrl, String pageSource, boolean solved) {
 		if (solved) {
@@ -847,30 +986,56 @@ public class TaskOperator implements ITaskOperator {
 	}
 
 	/**
-	 * Whether the anti-captcha plugin actually solved a captcha during this job.
+	 * The captcha solver's results for this job, or {@code null} when there are
+	 * none or they cannot be read.
 	 *
 	 * <p>
 	 * Both solve attempts ({@code BEFORE} and {@code AFTER}) run inside the job
 	 * handler via {@code CaptchaJobHelper}, so by the time the page source is read
-	 * the recorder already holds whichever results there were. Anything we cannot
-	 * read -- no recordings yet, no solver result at all -- counts as
+	 * the recorder already holds whichever results there were.
+	 */
+	private static @Nullable CaptchaSolverResultHolder captchaResultsFor(IJobDataRecorder dataRecorder) {
+		try {
+			RecordedJobData recordings = dataRecorder.getRecordings();
+			return recordings == null ? null : recordings.getCaptchaResults();
+		} catch (Exception ex) {
+			logger.debug("Could not read captcha solver results", ex);
+			return null;
+		}
+	}
+
+	/**
+	 * Whether the solver got the page this job <b>ended on</b> past a challenge.
+	 *
+	 * <p>
+	 * Only the {@code AFTER} attempt looks at that page. A challenge solved
+	 * {@code BEFORE} the job's action says nothing about where the action landed --
+	 * a search can solve its way in and land on a fresh challenge -- and letting it
+	 * count would report that job as a success. Anything we cannot read counts as
 	 * <b>not solved</b>, which is the honest default: the page in front of us says
 	 * "prove you are not a robot" and nothing told us otherwise.
 	 */
-	private static boolean captchaSolvedFor(IJobDataRecorder dataRecorder) {
-		try {
-			RecordedJobData recordings = dataRecorder.getRecordings();
-			CaptchaSolverResultHolder results = recordings == null ? null : recordings.getCaptchaResults();
-			if (results == null) {
-				return false;
-			}
+	static boolean solvedOnFinalPage(@Nullable CaptchaSolverResultHolder results) {
+		return results != null && results.getAfterJob() != null && results.getAfterJob().isCaptchaSolved();
+	}
 
-			return (results.getBeforeJob() != null && results.getBeforeJob().isCaptchaSolved())
-					|| (results.getAfterJob() != null && results.getAfterJob().isCaptchaSolved());
-		} catch (Exception ex) {
-			logger.debug("Could not read captcha solver results", ex);
-			return false;
+	/**
+	 * {@code captcha_solved} as the API stores it: whether the challenge the solver
+	 * met during this job was got past -- the {@code AFTER} attempt's verdict when it
+	 * met one, else the {@code BEFORE} attempt's -- or {@code null} when it met none.
+	 * {@code null} means "no challenge seen, or no solver ran", never "not solved".
+	 */
+	static @Nullable Boolean captchaSolvedReport(@Nullable CaptchaSolverResultHolder results) {
+		if (results == null) {
+			return null;
 		}
+		if (results.getAfterJob() != null && results.getAfterJob().isCaptchaDetected()) {
+			return results.getAfterJob().isCaptchaSolved();
+		}
+		if (results.getBeforeJob() != null && results.getBeforeJob().isCaptchaDetected()) {
+			return results.getBeforeJob().isCaptchaSolved();
+		}
+		return null;
 	}
 
 	/**
